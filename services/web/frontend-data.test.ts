@@ -165,9 +165,12 @@ describe.skipIf(!ADMIN_URL || !POSTGREST)("browser data layer over PostgREST + R
     // Alice's remaining 6 appear to Bob only as an anonymous level.
     const level = bm.markets[MKT].books.YES.bids.map((id) => bm.orders[id])[0];
     expect([level.userId, level.price, level.quantity]).toEqual(["~book", 60, 6]);
-    expect(bm.trades.find((t) => t.marketId === MKT)).toMatchObject({ type: "MINT", quantity: 4 });
+    // Bob sees his own side of the trade; Alice, the counterparty, stays anonymous.
+    expect(bm.trades.find((t) => t.marketId === MKT)).toMatchObject({ type: "MINT", quantity: 4, takerUserId: BOB, makerUserId: "~book" });
+    expect(Object.values(bm.users).map((u) => u.id).sort()).toEqual(["~book", BOB].sort()); // no trader directory
 
     const am = (await fetchMirror(clientFor(ALICE), ALICE)).exchange;
+    expect(am.trades.find((t) => t.marketId === MKT)).toMatchObject({ takerUserId: "~book", makerUserId: ALICE });
     const own = Object.values(am.orders).find((o) => o.userId === ALICE)!;
     expect([own.status, own.filled]).toEqual(["PARTIAL", 4]);
     // The ledger view ends at the live balance.

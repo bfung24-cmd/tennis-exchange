@@ -11,7 +11,7 @@ Verified against the code on 2026-11-29. Every correction is listed, with file r
 - Stage: MVP. Balances are simulated USDC. There is no real money, no wallets, no smart contracts and no token.
 - Sections and routes:
   - Markets `/`: every match in one table, with live scores, YES/NO prices, bid/ask, 24h change, sparkline, volume and liquidity. Filters for status, tour, tournament, search and sort.
-  - Trading terminal `/markets/[id]`: price history with the live model overlaid, a depth chart, an interactive order book, a Buy/Sell form (Limit GTC/IOC and Market), trade tape, account summary, and a blotter of open orders, positions and trade history. Also compact match stats, point-by-point and head-to-head.
+  - Trading terminal `/markets/[id]` (prerendered for the fixture markets; any other market id renders on request, or through the 404.html fallback in a static export): price history with the live model overlaid, a depth chart, an interactive order book, a Buy/Sell form (Limit GTC/IOC and Market), trade tape, account summary, and a blotter of open orders, positions and trade history. Also compact match stats, point-by-point and head-to-head.
   - Tennis intelligence `/intelligence` and `/intelligence/[id]`: scores hub, set-by-set scoreboard, server, break points, full stat sheet, point-by-point log, model-vs-market chart, head-to-head, player profiles and rankings, tournament and conditions.
   - Portfolio `/portfolio`: balances, positions with P&L, open orders and activity.
   - Settlement / admin `/admin`: halt or reopen trading, settle from the official result or a manual override, and run the exchange audit. Starting matches and playing them out are in-browser demo only; with Supabase, the simulator plays the matches.
@@ -23,7 +23,7 @@ Verified against the code on 2026-11-29. Every correction is listed, with file r
 
 Frontend (hosted on Vercel, runs in the browser)
 - Next.js 16.4, React 19.3, TypeScript, Tailwind CSS 4, with Zustand and Immer for state
-- Every page is a client component. There are NO Next.js API routes, server actions or middleware, and no matching on Vercel. The default build uses Next.js partial prerendering (`cacheComponents`), so Vercel runs the Next.js server runtime for page shells only. `STATIC_EXPORT=1` gives a purely static site.
+- Every page is a client component. There are NO Next.js API routes, server actions or middleware, and no matching on Vercel. The default build uses Next.js partial prerendering (`cacheComponents`), so Vercel runs the Next.js server runtime for page shells only. `STATIC_EXPORT=1` gives a purely static site; its host must serve 404.html for unknown paths so markets created after the build still open.
 - supabase-js handles the Auth session (PKCE), reads through RLS, RPC submits and Realtime subscriptions.
 - A Realtime event triggers a debounced full refresh of the browser's mirror. There is also an 8 s safety refresh.
 - Two data modes, same UI components:
@@ -37,8 +37,9 @@ Application API (hosted on Supabase)
   - request_test_funds ($1,000, at most once per hour)
   - admin_set_market_status, admin_settle_market, admin_exchange_audit (admin only)
   - get_order_book, get_order_books (aggregated price levels, public)
+  - get_recent_trades (public trade tape; trader and order ids only on the caller's own side)
   - is_admin
-- Supabase Realtime sends row-change events to browsers for 9 tables: markets, trades, orders, accounts, positions, commands, match_states, settlements and activity. RLS applies to each subscriber.
+- Supabase Realtime sends row-change events to browsers for 8 tables: markets, orders, accounts, positions, commands, match_states, settlements and activity. (trades is not readable by clients; each trade also updates its markets row.) RLS applies to each subscriber.
 
 Exchange engine (hosted on Railway, a persistent Node service)
 - Pure TypeScript core, deterministic, no I/O: src/lib/engine
@@ -60,12 +61,12 @@ Seed script (one-off): npm run seed queues REGISTER_TRADER, DEPOSIT and CREATE_M
 
 Database: Supabase PostgreSQL, with schema, RLS, RPCs and audit in supabase/migrations
 
-Tests (69 in total)
-- 46 need no database: 40 for the engine, tennis model and simulation (including a 6,000-command random stress test with full audits), plus 6 for the database TLS settings
+Tests (71 in total)
+- 48 need no database: 40 for the engine, tennis model and simulation (including a 6,000-command random stress test with full audits), 6 for the database TLS settings and 2 for the browser mirror's anonymous trade tape
 - 15 run against real Postgres: schema, RLS and the engine service
 - 5 test the browser data layer over PostgREST with JWT-driven RLS
 - 3 check TLS against a live server
-- Verified 2026-11-29: 46/46 pass with no database, and 61/61 pass with PostgreSQL 16. The PostgREST and live-TLS tests were not run.
+- Verified 2026-11-29: 48/48 pass with no database, and 63/63 pass with PostgreSQL 16. The PostgREST and live-TLS tests were not run.
 
 Commands
 - npm run dev, npm test, npm run build, npm run build:demo, STATIC_EXPORT=1 npm run build
@@ -192,11 +193,13 @@ Cross-group relationships
 
 Database guarantees
 - RLS is on every table. What each role can read:
-  - Public (anon and authenticated): markets, trades, settlements, match_states and trader display names
+  - Public (anon and authenticated): markets, settlements and match_states, plus the anonymous trade tape through get_recent_trades()
+  - traders: a signed-in user sees only their own profile; guests see none
+  - trades: not readable directly (only through get_recent_trades)
   - Owner only: accounts, orders, positions, activity, commands, ledger_lines and settlement_payouts
   - ledger_journals: visible only when they touch the user's own account
   - engine_state: not readable by clients
-- The public order book is exposed only as aggregated price levels (get_order_book / get_order_books), with no trader ids. Note: the public trades table does include taker_id and maker_id.
+- The public order book is exposed only as aggregated price levels (get_order_book / get_order_books), and the public trade tape only through get_recent_trades(), which nulls trader and order ids except on the caller's own side. No one can see who placed an order or who traded.
 - No direct writes from browsers: all table privileges are revoked, and changes go only through enqueue-only RPCs. Admin RPCs are admin-only.
 - CHECK constraints, including collateral = $1 × pairs, prices 1–99, filled ≤ quantity, no self-trade, complementary prices summing to 100, and payout = $1 × winning shares.
 - A deferred "journal must balance" constraint trigger.
@@ -222,7 +225,7 @@ Railway (persistent services)
 
 Supabase (managed database and API)
 - Runs: PostgreSQL, RLS, RPC functions, Auth and Realtime.
-- Config: Site URL = the Vercel domain. There is no supabase/config.toml in the repo, so run `npx supabase init` once, then `npx supabase link` and `npx supabase db push` to apply the 3 migrations. Do NOT run supabase/tests/local-supabase-shim.sql on Supabase.
+- Config: Site URL = the Vercel domain. There is no supabase/config.toml in the repo, so run `npx supabase init` once, then `npx supabase link` and `npx supabase db push` to apply the 4 migrations. Do NOT run supabase/tests/local-supabase-shim.sql on Supabase.
 
 Local development
 - npx supabase start (Docker), .env.local for Next.js, .env for the services (see .env.example).
@@ -384,7 +387,7 @@ Legend panel on the right (x10.75 w2.08, full height)
 - Legend line under the diagram: "Solid arrow = foreign key · dashed arrow = enforced by the engine and the audit"
 - USERS & BALANCES: label auth.users → traders "0..1 : 1 (bots have no login)"; traders → accounts "1 : 1"
 - MARKETS: show match_states and settlements as 1 : 1 with markets
-- Bottom strip of forest chips: RLS: market data public, private rows owner-only | Public book: price levels only | Append-only ledger + trades | Deferred trigger: journals balance | Idempotency: (trader, client_order_id) | Collateral = $1 × pairs
+- Bottom strip of forest chips: RLS: market data public, private rows owner-only | Public book + trade tape: anonymous | Append-only ledger + trades | Deferred trigger: journals balance | Idempotency: (trader, client_order_id) | Collateral = $1 × pairs
 
 ### SLIDE 5: "Infrastructure: what runs where, and which secrets it holds"
 - Three host cards (w3.95, h4.55), each with an icon circle, a name, a role, RUNS bullets, CONFIG / SECRETS chips in Courier New, and an italic note:

@@ -7,10 +7,10 @@ A peer-to-peer exchange for binary contracts on tennis match winners, built as a
 ```bash
 npm install
 npm run dev            # http://localhost:3000 (in-browser demo until Supabase env vars are set)
-npm test               # 40 tests: matching engine, accounting, concurrency, tennis model, simulation
+npm test               # 48 tests: matching engine, accounting, concurrency, tennis model, simulation, TLS, mirror
 npm run build          # production build (Next.js 16)
 npm run build:demo     # also writes dist-demo/index.html, a single-file demo
-STATIC_EXPORT=1 npm run build   # fully static site in ./out
+STATIC_EXPORT=1 npm run build   # fully static site in ./out (the host must serve 404.html for unknown paths)
 ```
 
 ## Sections
@@ -38,7 +38,8 @@ At load, 3 matches are in play, 2 start within minutes, and the rest are later. 
 │ Auth (auth.users) ─trigger→ traders + REGISTER/DEPOSIT commands                    │
 │ RPCs (security definer): place_order · cancel_order · modify_order ·               │
 │   cancel_all_orders · request_test_funds · admin_set_market_status ·               │
-│   admin_settle_market · get_order_book(s) · admin_exchange_audit                   │
+│   admin_settle_market · get_order_book(s) · get_recent_trades ·                    │
+│   admin_exchange_audit                                                             │
 │ Tables (RLS): markets, orders, trades, accounts, positions, ledger_journals/lines,  │
 │   settlements, settlement_payouts, activity, commands (queue), match_states        │
 │ Guards: CHECKs, collateral = $1 × pairs, deferred "journal must balance" trigger,  │
@@ -78,7 +79,7 @@ At load, 3 matches are in play, 2 start within minutes, and the rest are later. 
 - uses each command's received time as its clock, so it's deterministic and replayable (`npm run engine:verify-replay`). Replay follows the order commands were *processed*, not their ids: ids are assigned at insert, but transactions can commit out of id order
 - rebuilds its books from open orders on restart, in original sequence, and audits itself before accepting commands
 
-**Two data sources, one UI.** With no Supabase env vars, the store runs the original in-browser demo: engine, bots and matches in the tab, saved to localStorage. With them, the store builds a mirror of the exchange from what the user is allowed to see. Other traders' orders appear only as aggregated price levels from `get_order_books()`, never as individual orders. Components are identical in both modes.
+**Two data sources, one UI.** With no Supabase env vars, the store runs the original in-browser demo: engine, bots and matches in the tab, saved to localStorage. With them, the store builds a mirror of the exchange from what the user is allowed to see. Other traders' orders appear only as aggregated price levels from `get_order_books()`, never as individual orders. The trade tape comes from `get_recent_trades()`, which is anonymous except for the user's own side of a trade, and each user can read only their own trader profile. Components are identical in both modes.
 
 ## Setup
 
@@ -99,6 +100,8 @@ Run the engine on Fly.io, Railway, Render, ECS or a VM, as one instance (extra i
 
 ### 3. Vercel
 Import the repo, framework preset Next.js, and set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`. Without them the deployment runs the in-browser demo.
+
+Market pages (`/markets/[id]`, `/intelligence/[id]`) are prerendered for the fixture markets, and the server build renders any other market id on request, so markets created later (`CREATE_MARKET`) open normally. A static export (`STATIC_EXPORT=1`) can't render on request: there, an unknown market URL falls back to `404.html`, which reads the address in the browser and shows the market from live data. That needs a host that serves `404.html` for missing paths (most do, including Vercel, Netlify and nginx with `error_page 404`).
 
 ### Local development
 `npx supabase start` (Docker) gives a local Supabase with Auth and Realtime. Point `.env.local` at it, apply the migrations, then run `npm run engine`, `npm run simulator` and `npm run dev`.
@@ -145,10 +148,10 @@ Price-time priority holds across both books: the better effective price wins, an
 - each trade has exactly one journal
 - cash plus collateral equals the USDC issued
 
-## Tests (`npm test`: 69 tests, 23 of them need Postgres)
+## Tests (`npm test`: 71 tests, 23 of them need Postgres)
 
 ```bash
-npm test                                                     # engine, tennis, simulation, TLS settings: no database needed (46)
+npm test                                                     # engine, tennis, simulation, TLS settings, mirror: no database needed (48)
 TEST_DATABASE_URL=postgres://postgres@localhost:5432/postgres npm test          # + schema/RLS/engine service (15)
 TEST_DATABASE_URL=… POSTGREST_BIN=/path/to/postgrest npm test                   # + browser data layer over PostgREST (5)
 TEST_TLS_DATABASE_URL=… TEST_TLS_CA_FILE=ca.crt TEST_TLS_WRONG_CA_FILE=other.crt npm test  # + live TLS verification (3)
@@ -160,12 +163,13 @@ TEST_TLS_DATABASE_URL=… TEST_TLS_CA_FILE=ca.crt TEST_TLS_WRONG_CA_FILE=other.c
   - accounting and P&L; modify and cancel; validation; idempotency; self-trade prevention; IOC
   - concurrency through the sequencer; settlement; rollback
   - a 6,000-command random stress test with full audits
+- **Browser mirror** (`src/lib/backend/remote.test.ts`): anonymised trade rows map to the anonymous pseudo-trader; your own side is kept
 - **Database + engine service** (`services/engine/engine-service.test.ts`, against real Postgres):
   - migrations, then signup creating and funding the trader through the queue
   - cross-user matching persisted with balanced journals
   - RPC idempotency; rejections at the RPC and in the engine
   - cancel and modify re-reserving collateral in the database
-  - RLS: owner-only rows, public book without trader ids, no direct writes, admin-only RPCs
+  - RLS: owner-only rows, public book without trader ids, anonymous trade tape, own trader profile only, no direct writes, admin-only RPCs
   - the database refusing unbalanced or edited ledger rows
   - 30 simultaneous submissions never over-filling
   - restart recovery with identical books and priority; single-writer lock
@@ -176,7 +180,7 @@ TEST_TLS_DATABASE_URL=… TEST_TLS_CA_FILE=ca.crt TEST_TLS_WRONG_CA_FILE=other.c
 - **Browser data layer** (`services/web/frontend-data.test.ts`, PostgREST with JWT-driven RLS):
   - guests can read but not trade
   - a user's order processed by the engine and visible in their mirror
-  - another user sees it only as an anonymous level
+  - another user sees it only as an anonymous level, and each side of a trade sees the other as anonymous
   - ledger running balance; client quote equals engine quote
 
 ## Path to production (not built)

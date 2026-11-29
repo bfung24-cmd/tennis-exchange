@@ -182,7 +182,7 @@ describe.skipIf(!ADMIN_URL)("Supabase persistence + engine service", () => {
     await expectAuditClean();
   });
 
-  it("enforces row-level security: own rows only, public market data, no direct writes", async () => {
+  it("enforces row-level security: own rows only, public market data, anonymous trade tape, no direct writes", async () => {
     const mine = await asUser(BOB, "select distinct trader_id from orders");
     expect(mine).toEqual([{ trader_id: BOB }]);
     expect(await asUser(BOB, "select * from accounts")).toHaveLength(1);
@@ -190,12 +190,23 @@ describe.skipIf(!ADMIN_URL)("Supabase persistence + engine service", () => {
     expect(await asUser(BOB, "select * from commands where trader_id <> $1", [BOB])).toEqual([]);
     // Public data
     expect((await asUser(null, "select count(*)::int as n from markets"))[0].n).toBe(11);
-    expect((await asUser(null, "select count(*)::int as n from trades"))[0].n).toBeGreaterThan(0);
+    // Trade tape: public, but anonymous except for your own side of a trade.
+    const tape = await asUser(null, "select * from get_recent_trades()");
+    expect(tape.length).toBeGreaterThan(0);
+    expect(tape.every((t) => t.taker_id === null && t.maker_id === null && t.taker_order_id === null && t.maker_order_id === null)).toBe(true);
+    const bobTape = await asUser(BOB, "select * from get_recent_trades()");
+    const bobIds = new Set(bobTape.flatMap((t) => [t.taker_id, t.maker_id]).filter((x) => x !== null));
+    expect([...bobIds]).toEqual([BOB]); // Bob traded earlier in this suite, and sees only himself
+    // Trader profiles: own row only; guests see none.
+    expect(await asUser(BOB, "select id, display_name from traders")).toEqual([{ id: BOB, display_name: expect.any(String) }]);
     const book = await asUser(null, "select * from get_order_book($1)", [MKT]);
     expect(book.length).toBeGreaterThan(0);
     expect(Object.keys(book[0]).sort()).toEqual(["orders", "outcome", "price", "quantity", "side"]); // no trader ids
     // Forbidden
     await expect(asUser(null, "select * from orders")).rejects.toThrow(/permission denied/);
+    await expect(asUser(null, "select * from trades")).rejects.toThrow(/permission denied/);
+    await expect(asUser(BOB, "select taker_id from trades")).rejects.toThrow(/permission denied/);
+    await expect(asUser(null, "select display_name from traders")).rejects.toThrow(/permission denied/);
     await expect(asUser(BOB, "update accounts set available = 1")).rejects.toThrow(/permission denied/);
     await expect(asUser(BOB, "insert into commands (trader_id, type, payload) values ($1, 'DEPOSIT', '{}')", [BOB])).rejects.toThrow(/permission denied/);
     await expect(asUser(BOB, "select is_admin from traders")).rejects.toThrow(/permission denied/);

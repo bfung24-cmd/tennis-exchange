@@ -245,7 +245,7 @@ function bullets(items, o = {}) {
   s.addNotes(
     "Read top to bottom. The trader's browser loads the app from Vercel, which only serves the Next.js app: there are no API routes, server actions or matching there. " +
       "Everything else goes straight from the browser to Supabase: sign-in through Supabase Auth, orders and reads through PostgREST RPCs with the user's JWT, and live updates back through Realtime. " +
-      "Row-level security is on every table. Market data such as markets, trades and the live match feed is public; balances, orders and positions are visible only to their owner. " +
+      "Row-level security is on every table. Market data such as markets and the live match feed is public, and the trade tape is anonymous; balances, orders and positions are visible only to their owner. " +
       "On Railway, the matching engine picks up queued commands and writes each result back in one transaction. It is the only writer of exchange state. The simulator is optional demo tooling that trades through the same queue. " +
       "The purple band is planned work and does not exist yet.",
   );
@@ -382,13 +382,13 @@ function bullets(items, o = {}) {
   label(s, "1 : 1, audited", 7.85, 4.42, 0.9, 0.26, { fs: 8.5, align: "right" });
 
   // Guarantee chips
-  const guarantees = ["RLS: market data public, private rows owner-only", "Public book: price levels only", "Append-only ledger + trades", "Deferred trigger: journals balance", "Idempotency: (trader, client_order_id)", "Collateral = $1 × pairs"];
+  const guarantees = ["RLS: market data public, private rows owner-only", "Public book + trade tape: anonymous", "Append-only ledger + trades", "Deferred trigger: journals balance", "Idempotency: (trader, client_order_id)", "Collateral = $1 × pairs"];
   const GW = (12.33 - 5 * 0.12) / 6;
   guarantees.forEach((t, i) => box(s, "core", 0.5 + i * (GW + 0.12), 6.35, GW, 0.55, t, null, { ts: 9.5, name: `guarantee ${t}` }));
   s.addNotes(
     "Postgres is the system of record. There are 14 tables in four groups. Users and balances: Supabase Auth identities, traders (people and simulated bots) and their cash accounts. Markets: each match, its live feed and its settlement. Trading: the command queue, orders, trades and positions. Ledger and audit: double-entry journals and lines, user activity and the engine's own state. " +
       "Solid arrows are real foreign keys. The two dashed ones, commands to orders and trades to journals, are kept by the engine and checked by the audit rather than by the schema. " +
-      "Browsers can't write to any table; they can only call RPCs that queue commands. Market data is public, and everything private is owner-only under row-level security. The public order book shows price levels only, never who placed the orders.",
+      "Browsers can't write to any table; they can only call RPCs that queue commands. Market data is public, and everything private, including trader profiles, is owner-only under row-level security. The public order book shows price levels only, and the trade tape is anonymous except for your own side, so no one can see who placed an order or who traded.",
   );
 
   // ============================== SLIDE 5: Infrastructure
@@ -409,7 +409,7 @@ function bullets(items, o = {}) {
     },
     {
       name: "Supabase", role: "Managed database and API", icon: ICON.dbW,
-      runs: ["PostgreSQL: 14 tables, RLS, RPC functions", "Auth: email password and magic link", "Realtime on 9 tables"],
+      runs: ["PostgreSQL: 14 tables, RLS, RPC functions", "Auth: email password and magic link", "Realtime on 8 tables"],
       chips: [["CONFIG", "Site URL = Vercel domain"], ["CONFIG", "supabase init · link · db push"]],
       note: "Never run supabase/tests/local-supabase-shim.sql on Supabase.",
     },

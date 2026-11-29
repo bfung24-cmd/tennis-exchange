@@ -6,7 +6,8 @@
  * market data + their own private rows) in the same ExchangeState shape the
  * engine uses, so every component and selector works unchanged. Other
  * traders' orders appear only as aggregated price levels owned by a
- * pseudo-trader, never as individual orders.
+ * pseudo-trader, never as individual orders, and other traders' sides of the
+ * trade tape are anonymous (the same pseudo-trader).
  *
  * Writes: RPCs that enqueue a command, then wait for the matching engine to
  * process it and return its result.
@@ -130,10 +131,11 @@ export function buildMirror(rows: MirrorRows, userId: string | null): { exchange
       marketId: r.market_id as string,
       type: r.type as "TRANSFER",
       quantity: n(r.quantity),
-      takerOrderId: r.taker_order_id as string,
-      makerOrderId: r.maker_order_id as string,
-      takerUserId: r.taker_id as string,
-      makerUserId: r.maker_id as string,
+      // Other traders are anonymous: their ids arrive as null and map to the pseudo-trader.
+      takerOrderId: (r.taker_order_id as string | null) ?? "",
+      makerOrderId: (r.maker_order_id as string | null) ?? "",
+      takerUserId: (r.taker_id as string | null) ?? BOOK_OWNER,
+      makerUserId: (r.maker_id as string | null) ?? BOOK_OWNER,
       takerSide: r.taker_side as "BUY",
       takerOutcome: r.taker_outcome as "YES",
       makerSide: r.maker_side as "BUY",
@@ -228,8 +230,10 @@ export async function fetchMirror(db: SupabaseClient, userId: string | null) {
   const [markets, levels, traders, trades, settlements, matchStates] = await Promise.all([
     db.from("markets").select("*"),
     db.rpc("get_order_books"),
-    db.from("traders").select("id, display_name, kind"),
-    db.from("trades").select("*").order("seq", { ascending: false }).limit(600),
+    // Only your own trader profile is readable (guests: none).
+    userId ? db.from("traders").select("id, display_name, kind") : Promise.resolve({ data: [], error: null }),
+    // Anonymised tape: trader and order ids are filled in only on your own side of a trade.
+    db.rpc("get_recent_trades", { p_limit: 600 }),
     db.from("settlements").select("*"),
     db.from("match_states").select("market_id, state, fair_value"),
   ]);
@@ -286,7 +290,8 @@ export async function submitAndWait(db: SupabaseClient, fn: string, args: Record
 
 /** Subscribe to every table the mirror depends on; RLS filters private rows per user. */
 export function subscribeToChanges(db: SupabaseClient, onChange: (table: string) => void): () => void {
-  const tables = ["markets", "trades", "match_states", "settlements", "orders", "accounts", "positions", "activity", "commands"];
+  // `trades` isn't readable by clients; every trade also updates its `markets` row.
+  const tables = ["markets", "match_states", "settlements", "orders", "accounts", "positions", "activity", "commands"];
   const channel = db.channel("exchange-changes");
   for (const table of tables) channel.on("postgres_changes", { event: "*", schema: "public", table }, () => onChange(table));
   channel.subscribe();

@@ -39,12 +39,17 @@ Status key: **Wrong** means the spec says something the code contradicts. **Inco
 | 22 | Demo artifact | `npm run build:demo` writes `dist-demo/index.html`, a single self-contained page. This is the "Courtside: tennis exchange terminal prototype" Claude artifact. |
 | 23 | Frontend stack | Versions are Next.js 16.4, React 19.3 and Tailwind CSS 4. State is managed with Zustand and Immer. |
 
-## Findings outside the spec (not changed)
+## Findings outside the spec (fixed 2026-11-29)
 
-These are things the code does that the spec and README don't mention. They're listed here so you can decide on them; I haven't changed any code.
+These were things the code did that the spec and README didn't mention. Both are now fixed.
 
-1. **Trades reveal who traded.** The order book is anonymous, but `trades` is publicly readable and includes `taker_id` and `maker_id`. Trader display names are public too, so anyone can see which named account was on each side of every trade. If anonymity is intended, expose trades through a view or RPC without those columns.
-2. **Terminal pages are prerendered only for fixture market ids.** `/markets/[id]` uses `generateStaticParams()` with the fixture list. A market created later with a new id would 404 in a static export. It should still render in the server build, but this wasn't verified.
+1. **Trades revealed who traded. Fixed.** The order book was anonymous, but `trades` was publicly readable with `taker_id` and `maker_id`. Trader display names were public too, and they default to the part of the email before the @. Migration `20261129000001_trade_privacy.sql` closes this:
+   - Clients can no longer read `trades`. The tape comes from `get_recent_trades()`, which returns trader and order ids only on the caller's own side of each trade and nulls everywhere else.
+   - `traders` is readable only for your own profile, and guests can't read it at all.
+   - `trades` is removed from the Realtime publication, because clients can't read it anymore. Every trade also updates its `markets` row, so the browser still refreshes.
+   - In the browser mirror, hidden ids map to the anonymous "Other traders" pseudo-trader.
+   - Tests: the RLS test now checks all of the above, and `src/lib/backend/remote.test.ts` covers the mirror. The PostgREST test was updated too but wasn't run here.
+2. **Markets added after the build couldn't open in a static export. Fixed.** The server build (Vercel) already rendered unknown market ids on request: `/markets/<new id>` returned 200 when tested. A static export can only serve pages that existed at build time. The new `src/app/not-found.tsx` is exported as `404.html`, reads the address in the browser, and renders `/markets/<id>` or `/intelligence/<id>` from live data. This was tested in Chromium against a static export with one market's page deleted. Direct loads, client-side navigation from the home page, and normal pages all worked. The host must serve `404.html` for missing paths, and the HTTP status for such a page is 404 even though it renders.
 
 ## Confirmed
 
