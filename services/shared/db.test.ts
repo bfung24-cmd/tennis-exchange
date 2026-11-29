@@ -9,9 +9,22 @@
  */
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { caFromEnv, connectionConfig, createPool } from "./db";
+import { caFromEnv, connectionConfig, createPool, describeCa, normalizePem } from "./db";
 
 const PEM = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n";
+const REAL_CA = [
+  "-----BEGIN CERTIFICATE-----",
+  "MIIBjjCCATWgAwIBAgIUPGFJMS4/kHkC3UXqDqkpJavkrk8wCgYIKoZIzj0EAwIw",
+  "HDEaMBgGA1UEAwwRQ291cnRzaWRlIFRlc3QgQ0EwIBcNMjYxMTI5MTkwMDQwWhgP",
+  "MjEyNjExMDUxOTAwNDBaMBwxGjAYBgNVBAMMEUNvdXJ0c2lkZSBUZXN0IENBMFkw",
+  "EwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEYDn2tscdBewUiygVLnnsNCdw3ZudWpKI",
+  "ow5zFyCZWxYjFLbzMKa0CslTAg01Igl65dr8FTs9oADCQU08OuXzLqNTMFEwHQYD",
+  "VR0OBBYEFH+g0fzmn7q4EIt8FBRRI8hIKiM0MB8GA1UdIwQYMBaAFH+g0fzmn7q4",
+  "EIt8FBRRI8hIKiM0MA8GA1UdEwEB/wQFMAMBAf8wCgYIKoZIzj0EAwIDRwAwRAIg",
+  "DXltVix+6pPbqp4C0PthPdMhn1QRSUoaRooB3zG6L1QCIAQuoXP1HDS5AxGycr6y",
+  "h+YFKQWbGI04TGcC4QiApw8q",
+  "-----END CERTIFICATE-----",
+].join("\n") + "\n"; // throwaway self-signed test CA
 const SUPA = "postgresql://postgres.hyobtcaartaeebuolymo:pw@aws-0-us-west-1.pooler.supabase.com:5432/postgres";
 
 describe("database TLS settings", () => {
@@ -40,6 +53,18 @@ describe("database TLS settings", () => {
 
   it("rejects a CA that isn't PEM", () => {
     expect(() => connectionConfig(SUPA, "not a certificate")).toThrow(/PEM/);
+  });
+
+  it("repairs a certificate whose line breaks were lost when pasted into a dashboard", () => {
+    const flattened = `"${REAL_CA.trim().replace(/\n/g, " ")}"`; // spaces instead of newlines, wrapped in quotes
+    expect(normalizePem(flattened)).toBe(REAL_CA);
+    expect(normalizePem(REAL_CA.replace(/\n/g, "\\n"))).toBe(REAL_CA); // literal \n
+    expect(connectionConfig(SUPA, flattened).ssl).toEqual({ ca: REAL_CA, rejectUnauthorized: true });
+  });
+
+  it("names the CA in use, and refuses one that can't be read", () => {
+    expect(describeCa(REAL_CA)[0]).toMatch(/CN=Courtside Test CA/);
+    expect(() => describeCa(PEM)).toThrow(/can't be read/);
   });
 
   it("reads the CA from a file or from escaped text", () => {

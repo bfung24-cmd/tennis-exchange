@@ -18,6 +18,7 @@
  * (sslmode, sslrootcert, …) are ignored, so a pasted "?sslmode=no-verify" can't
  * quietly switch verification off.
  */
+import { X509Certificate } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { ConnectionOptions } from "node:tls";
 import pg from "pg";
@@ -33,6 +34,39 @@ export function caFromEnv(env: Record<string, string | undefined> = process.env)
   if (env.DATABASE_SSL_CA_FILE) return readFileSync(env.DATABASE_SSL_CA_FILE, "utf8");
   if (env.DATABASE_SSL_CA) return env.DATABASE_SSL_CA.replace(/\\n/g, "\n");
   return undefined;
+}
+
+/**
+ * Rebuild PEM certificates from text that may have been mangled when pasted
+ * into a hosting dashboard: line breaks turned into spaces, literal "\n",
+ * surrounding quotes. Without this, Node silently ignores an unreadable CA and
+ * the connection fails with "self-signed certificate in certificate chain".
+ */
+export function normalizePem(text: string): string {
+  const blocks = [...text.matchAll(/-----BEGIN CERTIFICATE-----([\s\S]*?)-----END CERTIFICATE-----/g)];
+  if (blocks.length === 0) return text;
+  return blocks
+    .map((b) => {
+      const body = b[1].replace(/\\n/g, "").replace(/\s+/g, "");
+      return `-----BEGIN CERTIFICATE-----\n${(body.match(/.{1,64}/g) ?? []).join("\n")}\n-----END CERTIFICATE-----\n`;
+    })
+    .join("");
+}
+
+/** Subject and expiry of each certificate in a PEM bundle; throws if one can't be read. */
+export function describeCa(pem: string): string[] {
+  const blocks = pem.match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g) ?? [];
+  return blocks.map((b) => {
+    try {
+      const c = new X509Certificate(b);
+      return `${c.subject.replace(/\n/g, ", ")} (valid to ${c.validTo}, sha256 ${c.fingerprint256.slice(0, 23)}…)`;
+    } catch {
+      throw new Error(
+        "The database CA certificate can't be read. Paste the whole downloaded .crt file into DATABASE_SSL_CA, " +
+          "from -----BEGIN CERTIFICATE----- to -----END CERTIFICATE-----, or point DATABASE_SSL_CA_FILE at the file.",
+      );
+    }
+  });
 }
 
 /**
@@ -52,7 +86,7 @@ export function connectionConfig(connectionString: string, ca: string | undefine
   let ssl: ConnectionOptions | false;
   if (ca) {
     if (!ca.includes("BEGIN CERTIFICATE")) throw new Error("The database CA certificate is not in PEM format (expected -----BEGIN CERTIFICATE-----).");
-    ssl = { ca, rejectUnauthorized: true };
+    ssl = { ca: normalizePem(ca), rejectUnauthorized: true };
   } else if (isSupabase) {
     throw new Error(
       "Supabase connections need the project's CA certificate to verify the server. Download it from Database settings → " +
@@ -68,7 +102,14 @@ export function connectionConfig(connectionString: string, ca: string | undefine
 
 export function createPool(connectionString = process.env.DATABASE_URL, ca = caFromEnv()): Db {
   if (!connectionString) throw new Error("DATABASE_URL is not set");
-  return new pg.Pool({ ...connectionConfig(connectionString, ca), max: 4 });
+  const config = connectionConfig(connectionString, ca);
+  const host = new URL(connectionString).hostname;
+  if (config.ssl && typeof config.ssl === "object" && config.ssl.ca) {
+    // Log which CA is in use (public information) so a TLS failure is easy to diagnose.
+    const cas = describeCa(String(config.ssl.ca));
+    console.log(JSON.stringify({ msg: "database TLS: verifying the server against the provided CA", host, ca: cas }));
+  }
+  return new pg.Pool({ ...config, max: 4 });
 }
 
 export async function withTransaction<T>(db: Db, fn: (tx: Tx) => Promise<T>): Promise<T> {
