@@ -1,1 +1,190 @@
+# Courtside: tennis prediction exchange (MVP)
 
+A peer-to-peer exchange for binary contracts on tennis match winners, built as a trading terminal (Polymarket-style mechanics) rather than a sportsbook.
+
+**Stack:** Next.js + TypeScript + Tailwind on Vercel · Supabase Postgres + Auth + Realtime · a separate long-running matching engine service. Balances are simulated USDC; there is no real money, no wallets and no token.
+
+```bash
+npm install
+npm run dev            # http://localhost:3000 (in-browser demo until Supabase env vars are set)
+npm test               # 40 tests: matching engine, accounting, concurrency, tennis model, simulation
+npm run build          # production build (Next.js 16)
+npm run build:demo     # also writes dist-demo/index.html, a single-file demo
+STATIC_EXPORT=1 npm run build   # fully static site in ./out
+```
+
+## Sections
+
+| Section | Route | What's there |
+|---|---|---|
+| **Markets** | `/` | Every match in one table: live scores, YES/NO prices, bid/ask, 24h change, sparkline, volume, liquidity. Filters for status (live / upcoming / finished), tour, tournament, search and sort. |
+| **Trading terminal** | `/markets/[id]` | Market bar with live score. Price history (with the live model overlaid) and market depth charts. Interactive order book, Buy/Sell form with Limit (GTC/IOC) and Market orders, trade tape, account summary, and a blotter of open orders, positions and trade history. Compact match data: stats, point by point, head-to-head. |
+| **Tennis intelligence** | `/intelligence`, `/intelligence/[id]` | Scores hub. Per match: set-by-set scoreboard, server, break points, full stat sheet (aces, double faults, 1st/2nd serve %, break points, holds, winners, errors), point-by-point log, model-vs-market chart, head-to-head, player profiles and rankings, tournament and conditions. |
+| Portfolio | `/portfolio` | Balances, positions with P&L, open orders, activity history. |
+| Settlement | `/admin` | Start matches, play out, halt or reopen trading, and settle from the official result or a manual override. |
+
+At load, 3 matches are in play, 2 start within minutes, and the rest are later. The match clock is compressed (a point every 3.5–6.5 s) so whole matches play out in a demo session.
+
+## Architecture
+
+```
+┌──────────────────────── Vercel ────────────────────────┐
+│ Next.js + TypeScript + Tailwind (static/client pages)  │   No matching here: Vercel only serves the app.
+│ supabase-js: Auth session, reads (RLS), RPC submits,   │
+│ Realtime subscriptions                                 │
+└───────────────┬────────────────────────────────────────┘
+                │ HTTPS (PostgREST, Realtime, Auth)
+┌───────────────▼──────────────── Supabase ──────────────────────────────────────────┐
+│ Auth (auth.users) ─trigger→ traders + REGISTER/DEPOSIT commands                    │
+│ RPCs (security definer): place_order · cancel_order · modify_order ·               │
+│   cancel_all_orders · request_test_funds · admin_set_market_status ·               │
+│   admin_settle_market · get_order_book(s) · admin_exchange_audit                   │
+│ Tables (RLS): markets, orders, trades, accounts, positions, ledger_journals/lines,  │
+│   settlements, settlement_payouts, activity, commands (queue), match_states        │
+│ Guards: CHECKs, collateral = $1 × pairs, deferred "journal must balance" trigger,  │
+│   append-only ledger and trades, idempotency index on (trader, client_order_id)    │
+└───────────────▲───────────────────────────────▲───────────────────────────────────┘
+                │ session connection             │ session connection
+┌───────────────┴────────────────────┐  ┌───────┴────────────────────────────────────┐
+│ Matching engine service (Node)     │  │ Market simulator service (Node, optional)  │
+│ advisory lock → single writer      │  │ bots + live tennis feed; submits commands  │
+│ LISTEN/poll commands in id order   │  │ like any user; publishes match_states      │
+│ execute() on in-memory books       │  └────────────────────────────────────────────┘
+│ one transaction per command:       │
+│   changed rows + result + seq      │
+│ recover from tables on start       │
+└────────────────────────────────────┘
+```
+
+| Layer | Path | Depends on |
+|---|---|---|
+| Matching engine (pure TypeScript, deterministic, no I/O) | `src/lib/engine` | nothing |
+| Tennis model + simulator | `src/lib/tennis`, `src/lib/sim` | nothing |
+| Engine service: queue consumer, Postgres persistence, recovery, replay | `services/engine` | engine, `pg` |
+| Simulator service | `services/simulator` | engine (read-only mirror), tennis, `pg` |
+| Database schema, RLS, RPCs, audit | `supabase/migrations` | Supabase |
+| Frontend data sources: local engine or Supabase mirror | `src/lib/store`, `src/lib/backend` | engine selectors, supabase-js |
+| UI | `src/components`, `src/app` | store only |
+
+**Order lifecycle (Supabase mode)**
+1. The browser calls `place_order(...)` with the user's JWT. The RPC checks the caller and the order's shape, then inserts a `commands` row. A repeated `client_order_id` returns the existing command, so a submission is never queued twice.
+2. A trigger sends `NOTIFY exchange_commands`. The engine service (or its 500 ms poll) picks up pending commands in `id` order.
+3. The engine runs `execute(cmd)` on its in-memory books via Immer `produceWithPatches`. The patches identify exactly which orders, accounts, positions, markets and settlements changed. New trades, journals and activity are the entries above the previous sequence number.
+4. In **one transaction** the service writes those rows, the command's status and result, and `engine_state.seq`. The deferred trigger checks every ledger journal balances at commit. Only after the commit does the in-memory state advance. If the write fails, the command is marked `FAILED` and memory is unchanged.
+5. The browser polls the command row for its result (and toasts it). Realtime events refresh its mirror: public market data plus the user's own rows.
+
+**Why a separate service and not Vercel functions.** Matching needs one long-lived process holding the books in memory, processing commands strictly one after another. Serverless functions are short-lived, run concurrently and lose memory between calls. The service:
+- holds a Postgres advisory lock, so a second replica waits as a hot standby
+- uses each command's received time as its clock, so it's deterministic and replayable (`npm run engine:verify-replay`). Replay follows the order commands were *processed*, not their ids: ids are assigned at insert, but transactions can commit out of id order
+- rebuilds its books from open orders on restart, in original sequence, and audits itself before accepting commands
+
+**Two data sources, one UI.** With no Supabase env vars, the store runs the original in-browser demo: engine, bots and matches in the tab, saved to localStorage. With them, the store builds a mirror of the exchange from what the user is allowed to see. Other traders' orders appear only as aggregated price levels from `get_order_books()`, never as individual orders. Components are identical in both modes.
+
+## Setup
+
+### 1. Supabase
+1. Create a project. Under **Authentication**, enable Email (password and/or magic link) and set the Site URL to your Vercel domain.
+2. Apply the schema: `npx supabase init` (once; it adds `supabase/config.toml`), `npx supabase link --project-ref <ref>`, then `npx supabase db push`, or paste `supabase/migrations/*.sql` in order into the SQL editor. Do **not** run `supabase/tests/local-supabase-shim.sql` on Supabase; it's for local testing only.
+3. Copy the project URL and the publishable key (Settings → API Keys), and the **Session pooler** connection string (the **Connect** button) for the services.
+4. Download the CA certificate (Database settings → SSL configuration). The services verify the database's certificate and hostname against it and refuse to start without it.
+
+### 2. Matching engine service (persistent host)
+```bash
+cp .env.example .env    # fill DATABASE_URL and DATABASE_SSL_CA_FILE (or DATABASE_SSL_CA)
+npm run engine          # or: docker build -f services/Dockerfile -t courtside-engine . && docker run -e DATABASE_URL=… -e DATABASE_SSL_CA="$(cat prod-ca-2021.crt)" courtside-engine
+npm run seed -- --admin you@example.com   # queue bots + markets; after you've signed up, grants you admin
+npm run simulator       # optional: bots + live tennis feed (separate process)
+```
+Run the engine on Fly.io, Railway, Render, ECS or a VM, as one instance (extra instances wait as standbys). Its `DATABASE_URL` needs a role that bypasses RLS (the `postgres` user), over a session connection (direct, or Supavisor session mode on port 5432; not the 6543 transaction pooler). SSL options in `DATABASE_URL` are ignored on purpose: TLS is always verified against the CA you provide.
+
+### 3. Vercel
+Import the repo, framework preset Next.js, and set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`. Without them the deployment runs the in-browser demo.
+
+### Local development
+`npx supabase start` (Docker) gives a local Supabase with Auth and Realtime. Point `.env.local` at it, apply the migrations, then run `npm run engine`, `npm run simulator` and `npm run dev`.
+
+## Exchange engine
+
+**Order books.** Each market has a separate central limit order book per contract (`books.YES`, `books.NO`), each with bids and asks sorted by price, then time.
+
+**Matching.** An incoming order trades against the better of two sources and executes at the maker's price:
+
+| Incoming | Same book (TRANSFER) | Other book |
+|---|---|---|
+| BUY YES @ p | SELL YES asks ≤ p | BUY NO bids ≥ 100−p → **MINT** (the two buyers fund a new pair with $1) |
+| SELL YES @ p | BUY YES bids ≥ p | SELL NO asks ≤ 100−p → **MERGE** (a pair is burned, $1 split) |
+
+Price-time priority holds across both books: the better effective price wins, and an exact tie goes to the earlier order. Partial fills rest (GTC) or are cancelled (IOC). Taker price improvement is refunded immediately. Self-trade prevention cancels the incoming order. Selling requires contracts you hold.
+
+**Modification.** Reducing size keeps time priority. Changing the price or increasing size re-queues the order, adjusts the reservation and re-matches it.
+
+**Contracts.** Prices are whole cents from 1 to 99 ($0.01–$0.99). A winning contract settles at $1 and a losing one at $0. YES and NO are complementary: each pair is backed by exactly $1 of market collateral.
+
+**Accounting.**
+- Each user has two cash buckets, `available` and `reserved`.
+- Placing an order reserves `price × qty` for buys, or the contracts for sells. Cancelling, reducing size, IOC remainders and price improvement release it.
+- Every cash movement is a balanced double-entry journal across `user:*:available`, `user:*:reserved`, `market:*:collateral` and `external:faucet`.
+- Positions use average cost, giving realized P&L on sales and settlement and unrealized P&L at the displayed price.
+- The ledger keeps the most recent 2,000 journals and carries older ones forward as opening balances.
+
+**Safety.**
+- Validation runs before any change.
+- Duplicate protection: a `clientOrderId` makes resubmission idempotent, and the UI sends one key per intended order, so a double click is ignored.
+- After every command the engine checks for negative balances. Any invariant breach throws and the transaction is rolled back.
+- `SequencedExchange` serializes concurrent commands.
+
+**Audit** (`audit(state)`): checks that
+- journals balance
+- balances equal the ledger
+- there are no negative balances or holdings
+- reservations equal open orders
+- each open order is on the book exactly once
+- YES supply equals NO supply equals pairs, and collateral equals $1 per pair
+- books are in price-time order and not crossed
+- each order's filled quantity equals its trades
+- each trade has exactly one journal
+- cash plus collateral equals the USDC issued
+
+## Tests (`npm test`: 69 tests, 23 of them need Postgres)
+
+```bash
+npm test                                                     # engine, tennis, simulation, TLS settings: no database needed (46)
+TEST_DATABASE_URL=postgres://postgres@localhost:5432/postgres npm test          # + schema/RLS/engine service (15)
+TEST_DATABASE_URL=… POSTGREST_BIN=/path/to/postgrest npm test                   # + browser data layer over PostgREST (5)
+TEST_TLS_DATABASE_URL=… TEST_TLS_CA_FILE=ca.crt TEST_TLS_WRONG_CA_FILE=other.crt npm test  # + live TLS verification (3)
+```
+
+- **Engine** (`src/lib/engine/engine.test.ts`):
+  - two books and price-time priority, including across books
+  - partial fills; MINT, TRANSFER and MERGE; complementarity
+  - accounting and P&L; modify and cancel; validation; idempotency; self-trade prevention; IOC
+  - concurrency through the sequencer; settlement; rollback
+  - a 6,000-command random stress test with full audits
+- **Database + engine service** (`services/engine/engine-service.test.ts`, against real Postgres):
+  - migrations, then signup creating and funding the trader through the queue
+  - cross-user matching persisted with balanced journals
+  - RPC idempotency; rejections at the RPC and in the engine
+  - cancel and modify re-reserving collateral in the database
+  - RLS: owner-only rows, public book without trader ids, no direct writes, admin-only RPCs
+  - the database refusing unbalanced or edited ledger rows
+  - 30 simultaneous submissions never over-filling
+  - restart recovery with identical books and priority; single-writer lock
+  - admin settlement paying $1/$0
+  - rollback when a database write fails
+  - the simulator trading only through the queue
+  - exact command-log replay
+- **Browser data layer** (`services/web/frontend-data.test.ts`, PostgREST with JWT-driven RLS):
+  - guests can read but not trade
+  - a user's order processed by the engine and visible in their mirror
+  - another user sees it only as an anonymous level
+  - ledger running balance; client quote equals engine quote
+
+## Path to production (not built)
+
+1. Operations: alerting on `engine_state.heartbeat_at`, a scheduled `exchange_audit()`, rate limits on the RPCs, and periodic snapshots so recovery doesn't depend on reading every open order.
+2. Lower latency if needed: a WebSocket gateway in front of the engine for order entry and book deltas. The queue stays as the durable record.
+3. Signed EIP-712 orders matched off-chain and settled by a CTF-style exchange contract on an L2, with USDC collateral and no native token.
+4. Wallet connection (wagmi/viem) and embedded wallets.
+5. Resolution through an optimistic oracle or signed results feed, with dispute windows.
+6. A licensed live-data provider for scores and point-by-point.
+7. Legal review: prediction markets on sport are regulated differently in different jurisdictions.
