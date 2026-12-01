@@ -59,6 +59,11 @@ export type MatchStatus = "SCHEDULED" | "LIVE" | "FINISHED";
 
 export interface MatchState {
   marketId: string;
+  /**
+   * "feed": a real match whose score comes from the live-data feed. The simulator
+   * never plays points for it. Absent: a simulated match.
+   */
+  source?: "feed";
   bestOf: 3 | 5;
   status: MatchStatus;
   startsAt: number;

@@ -11,7 +11,8 @@ import { isBreakPoint, pointLabel, pressure } from "@/lib/tennis/match";
 import type { MatchState, Who } from "@/lib/tennis/types";
 import { cn, relativeTime, usd } from "@/lib/format";
 import { useNow } from "@/lib/hooks/use-now";
-import { lastName, marketRow } from "@/lib/view";
+import { awaitingResult, lastName, marketRow } from "@/lib/view";
+import { WatchLiveLink } from "@/components/tennis/watch-live";
 import { Change, Metric, PlayerMedallion, SurfaceChip, TennisBall, TickValue } from "@/components/ui/primitives";
 
 export function MarketBar({ ex, tennis, market: m, match }: { ex: ExchangeState; tennis: TennisState; market: Market; match: MatchState }) {
@@ -62,7 +63,8 @@ export function MarketBar({ ex, tennis, market: m, match }: { ex: ExchangeState;
             <span className="text-ink-2">Best of {m.match.bestOf}</span>
           </span>
         </Metric>
-        <div className="col-span-2 flex items-end sm:col-span-3 lg:col-span-1 lg:justify-end">
+        <div className="col-span-2 flex flex-wrap items-end gap-x-5 gap-y-2 sm:col-span-3 lg:col-span-1 lg:justify-end">
+          <WatchLiveLink market={m} className="text-[13px] text-plum" />
           <Link href={`/intelligence/${m.id}`} className="text-[13px] font-semibold text-brand underline-offset-4 hover:underline">
             Match intelligence
           </Link>
@@ -87,7 +89,7 @@ function PlayerLine({ market: m, match, who }: { market: Market; match: MatchSta
           {live && match.server === who && <TennisBall size={12} title="Serving" />}
           {done && winner === who && <span className="rounded-full bg-gold px-2 py-0.5 text-[10px] font-bold text-brand-deep">Winner</span>}
         </div>
-        <div className="text-xs text-on-brand/65">World rank {p.rank}</div>
+        <div className="text-xs text-on-brand/65">{p.rank > 0 ? `World rank ${p.rank}` : p.country}</div>
       </div>
       {match.status !== "SCHEDULED" && (
         <div className="flex items-center gap-1.5">
@@ -133,6 +135,7 @@ function BandStatus({ market: m, match }: { market: Market; match: MatchState })
       </span>
     );
   }
+  if (awaitingResult(match, now)) return <span className="text-on-brand/80">Under way, result posted after the match</span>;
   return <span className="text-on-brand/80">Starts {relativeTime(match.startsAt, now)}</span>;
 }
 

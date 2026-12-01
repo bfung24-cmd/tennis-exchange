@@ -3,6 +3,7 @@
 #   docker build -f services/Dockerfile -t courtside-engine .
 #   docker run -e DATABASE_URL=... -e DATABASE_SSL_CA="$(cat prod-ca-2021.crt)" courtside-engine   # matching engine
 #   docker run -e DATABASE_URL=... -e DATABASE_SSL_CA=... courtside-engine npm run simulator      # optional simulator
+#   docker run -e DATABASE_URL=... -e DATABASE_SSL_CA=... -e RAPIDAPI_KEY=... courtside-engine npm run feed   # optional ITF M25 feed
 FROM node:22-slim
 WORKDIR /app
 COPY package.json package-lock.json ./

@@ -11,6 +11,10 @@
  *
  * It is a separate process from the matching engine on purpose: switching it
  * off leaves a clean exchange for real users.
+ *
+ * Real matches from the ITF live feed (match_states.state.source = "feed") are
+ * left to the feed: the bots provide liquidity on them, but the simulator never
+ * plays their points or overwrites their score.
  */
 import { FIXTURES } from "../../../src/lib/data/fixtures";
 import { createFixtureMatch } from "../../../src/lib/data/seed";
@@ -58,8 +62,10 @@ export class MarketSimulator {
   /** Load published match states; create matches for markets that don't have one yet. */
   async init(now = Date.now()): Promise<void> {
     for (const r of (await this.db.query("select market_id, state, fair_value from match_states")).rows) {
-      this.tennis[r.market_id] = r.state as MatchState;
       if (r.fair_value !== null) this.fair[r.market_id] = Number(r.fair_value);
+      // Real matches belong to the live-data feed: the bots trade them, but no points are simulated.
+      if ((r.state as MatchState).source === "feed") continue;
+      this.tennis[r.market_id] = r.state as MatchState;
       this.published[r.market_id] = (r.state as MatchState).pointsPlayed;
     }
     const markets = (await this.db.query("select id, match from markets where status <> 'SETTLED'")).rows;

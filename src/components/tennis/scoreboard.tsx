@@ -73,7 +73,7 @@ export function Scoreboard({
               )}
               <td className={cn("width-semi max-w-0 truncate py-0.5 pr-2 font-semibold", size !== "sm" && "font-display font-medium", nameCls)}>
                 {size === "sm" ? p.shortName : p.name}
-                {showRank && <span className="ml-1.5 text-[11px] font-normal text-ink-3">{p.rank}</span>}
+                {showRank && p.rank > 0 && <span className="ml-1.5 text-[11px] font-normal text-ink-3">{p.rank}</span>}
                 {won && <span className="ml-1.5 text-[11px] font-semibold text-yes">Won</span>}
               </td>
               {cols.map((s, i) => {

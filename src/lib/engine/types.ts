@@ -124,6 +124,10 @@ export interface MatchInfo {
   bestOf: 3 | 5;
   court: string;
   startsAt: number;
+  /** Where the match comes from: absent for simulated fixtures, "itf" for real ITF matches from the live feed. */
+  source?: "itf";
+  /** Where users can watch the match (opens the official ITF site). */
+  watchUrl?: string;
 }
 
 export interface PricePoint {

@@ -13,11 +13,13 @@ export interface MatchIntel {
 
 const cache = new Map<string, MatchIntel>();
 
-export function matchIntel(m: Market): MatchIntel {
+/** Simulated profiles exist only for the demo fixtures; real (ITF feed) players get none. */
+export function matchIntel(m: Market): MatchIntel | null {
   const hit = cache.get(m.id);
   if (hit) return hit;
   const pa = PLAYERS[m.playerA.id];
   const pb = PLAYERS[m.playerB.id];
+  if (!pa || !pb) return null;
   const v: MatchIntel = {
     a: playerProfile(pa),
     b: playerProfile(pb),

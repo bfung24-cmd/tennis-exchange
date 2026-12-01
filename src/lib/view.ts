@@ -14,6 +14,13 @@ export function phaseOf(m: Market, match: MatchState | undefined): Phase {
 
 export const lastName = (shortName: string) => shortName.split(" ").slice(1).join(" ") || shortName;
 
+/** Ranking for display; real ITF players arrive without one (rank 0). */
+export const rankLabel = (rank: number) => (rank > 0 ? `#${rank}` : "Unranked");
+
+/** A real match from the ITF feed has started but its result isn't in yet (scores arrive after the match). */
+export const awaitingResult = (match: MatchState | undefined, now: number) =>
+  match?.source === "feed" && match.status === "SCHEDULED" && match.startsAt <= now;
+
 export interface MarketRow {
   market: Market;
   match: MatchState | undefined;

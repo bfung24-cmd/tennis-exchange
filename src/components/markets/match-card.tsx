@@ -50,7 +50,7 @@ export function MatchCard({ r, href = `/markets/${r.market.id}` }: { r: MarketRo
                     <span className="font-display truncate text-[17px] leading-tight font-medium">{p.name}</span>
                     {live && r.match!.server === who && <ServeDot on />}
                   </div>
-                  <div className="text-[11px] text-ink-3">Rank {p.rank}</div>
+                  <div className="text-[11px] text-ink-3">{p.rank > 0 ? `Rank ${p.rank}` : p.country}</div>
                 </div>
                 {r.match && r.match.status !== "SCHEDULED" && (
                   <div className="flex items-center gap-1 text-[13px]">

@@ -229,7 +229,7 @@ function PlayerCell({ r, who }: { r: MarketRow; who: 0 | 1 }) {
       <ServeDot on={!!live && r.match!.server === who} />
       <Flag code={p.country} />
       <span className="font-display truncate text-[16px] font-medium">{p.name}</span>
-      <span className="text-[11px] text-ink-3">{p.rank}</span>
+      <span className="text-[11px] text-ink-3">{p.rank > 0 ? p.rank : ""}</span>
       {won && <span className="rounded-full bg-brand-soft px-1.5 text-[10px] font-semibold text-brand">Won</span>}
     </div>
   );

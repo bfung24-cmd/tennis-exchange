@@ -10,7 +10,8 @@ import { isBreakPoint } from "@/lib/tennis/match";
 import type { MatchState, PlayerProfile } from "@/lib/tennis/types";
 import type { Market, Player } from "@/lib/engine";
 import { cn, usd } from "@/lib/format";
-import { lastName } from "@/lib/view";
+import { lastName, rankLabel } from "@/lib/view";
+import { WatchLiveLink } from "@/components/tennis/watch-live";
 import { useNow } from "@/lib/hooks/use-now";
 import { LineChart } from "@/components/charts/line-chart";
 import { MatchStats } from "@/components/tennis/match-stats";
@@ -35,6 +36,7 @@ export function MatchIntelligence({ id }: { id: string }) {
 
 function Detail({ market: m, match, price }: { market: Market; match: MatchState; price: number }) {
   const intel = matchIntel(m);
+  const real = match.source === "feed";
   const now = useNow(1000);
   const model = liveWinProb(match) * 100;
   const a = lastName(m.playerA.shortName);
@@ -70,16 +72,19 @@ function Detail({ market: m, match, price }: { market: Market; match: MatchState
             {m.playerA.name} <span className="text-ink-3">v</span> {m.playerB.name}
           </h1>
           <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-ink-2">
-            <TournamentBadge name={m.match.tournament} category={intel.tournament?.category} />
+            <TournamentBadge name={m.match.tournament} category={intel?.tournament?.category ?? (real ? "ITF World Tennis Tour" : undefined)} />
             <span>
               {m.match.tour} {m.match.round}, {m.match.court}
             </span>
             <SurfaceChip surface={m.match.surface} />
           </div>
         </div>
-        <Link href={`/markets/${m.id}`} className={buttonClass("primary", "md")}>
-          Trade this match
-        </Link>
+        <div className="flex flex-wrap items-center gap-4">
+          <WatchLiveLink market={m} className="text-sm text-plum" />
+          <Link href={`/markets/${m.id}`} className={buttonClass("primary", "md")}>
+            Trade this match
+          </Link>
+        </div>
       </header>
 
       <div className="grid gap-3 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
@@ -96,7 +101,11 @@ function Detail({ market: m, match, price }: { market: Market; match: MatchState
             <Metric label="Points played">{match.pointsPlayed}</Metric>
             <Metric label="Duration">{duration === null ? "–" : `${duration} min`}</Metric>
           </div>
-          <p className="mt-3 text-[11px] text-ink-3">Match clock is compressed for the demo: a point every few seconds.</p>
+          <p className="mt-3 text-[11px] text-ink-3">
+            {real
+              ? "Real ITF match. On the current data plan the final score is posted a few hours after the match, not point by point."
+              : "Match clock is compressed for the demo: a point every few seconds."}
+          </p>
         </Panel>
 
         <Panel
@@ -121,7 +130,9 @@ function Detail({ market: m, match, price }: { market: Market; match: MatchState
 
       <div className="grid gap-3 lg:grid-cols-3">
         <Panel title="Match statistics">
-          {match.status === "SCHEDULED" ? (
+          {real ? (
+            <p className="text-xs text-ink-2">Match statistics aren&apos;t available for ITF matches on the current data plan.</p>
+          ) : match.status === "SCHEDULED" ? (
             <p className="text-xs text-ink-2">Statistics start with the first point.</p>
           ) : (
             <>
@@ -136,6 +147,11 @@ function Detail({ market: m, match, price }: { market: Market; match: MatchState
         <Panel title="Point by point" bodyClassName="max-h-[460px] overflow-y-auto scrollbar-thin">
           <PointLog market={m} match={match} limit={40} />
         </Panel>
+        {!intel ? (
+          <Panel title="Head-to-head">
+            <p className="text-xs text-ink-2">Head-to-head records aren&apos;t available for ITF matches on the current data plan.</p>
+          </Panel>
+        ) : (
         <Panel title="Head-to-head">
           <div className="flex items-center justify-between">
             <div className="text-center">
@@ -184,13 +200,34 @@ function Detail({ market: m, match, price }: { market: Market; match: MatchState
             </table>
           )}
         </Panel>
+        )}
       </div>
 
       <div className="grid gap-3 lg:grid-cols-3">
-        <PlayerCard player={m.playerA} profile={intel.a} tone="yes" />
-        <PlayerCard player={m.playerB} profile={intel.b} tone="no" />
+        {intel ? (
+          <>
+            <PlayerCard player={m.playerA} profile={intel.a} tone="yes" />
+            <PlayerCard player={m.playerB} profile={intel.b} tone="no" />
+          </>
+        ) : (
+          <>
+            <BasicPlayerCard player={m.playerA} tone="yes" />
+            <BasicPlayerCard player={m.playerB} tone="no" />
+          </>
+        )}
         <Panel title="Tournament and conditions">
-          {intel.tournament && (
+          {!intel?.tournament && (
+            <dl className="grid grid-cols-2 gap-3">
+              <Metric label="Tournament">{m.match.tournament}</Metric>
+              <Metric label="Category">{real ? "ITF World Tennis Tour" : "–"}</Metric>
+              <Metric label="Location">{m.match.court || "–"}</Metric>
+              <Metric label="Surface">{m.match.surface}</Metric>
+              <Metric label="Round">{m.match.round}</Metric>
+              <Metric label="Format">Best of {m.match.bestOf}</Metric>
+              <Metric label="Market volume">{usd(m.notional, { compact: true })}</Metric>
+            </dl>
+          )}
+          {intel?.tournament && (
             <dl className="grid grid-cols-2 gap-3">
               <Metric label="Tournament">{intel.tournament.name}</Metric>
               <Metric label="Category">{intel.tournament.category}</Metric>
@@ -210,6 +247,27 @@ function Detail({ market: m, match, price }: { market: Market; match: MatchState
   );
 }
 
+/** Player card for real ITF players: only what the data feed provides. */
+function BasicPlayerCard({ player, tone }: { player: Player; tone: "yes" | "no" }) {
+  return (
+    <Panel
+      title={
+        <span className="flex items-center gap-2.5">
+          <PlayerMedallion name={player.name} country={player.country} size={30} tone={tone === "yes" ? "brand" : "plum"} />
+          <span className="font-display text-[16px] font-medium">{player.name}</span>
+          <span className={cn("rounded-full px-2 py-0.5 text-[10px] font-bold", tone === "yes" ? "bg-yes-soft text-yes" : "bg-no-soft text-no")}>{tone === "yes" ? "YES" : "NO"}</span>
+        </span>
+      }
+    >
+      <dl className="grid grid-cols-2 gap-3">
+        <Metric label="Country">{player.country || "–"}</Metric>
+        <Metric label="Ranking">{rankLabel(player.rank)}</Metric>
+      </dl>
+      <p className="mt-3 text-[11px] text-ink-3">Player profiles aren&apos;t available for ITF matches on the current data plan.</p>
+    </Panel>
+  );
+}
+
 function PlayerCard({ player, profile, tone }: { player: Player; profile: PlayerProfile; tone: "yes" | "no" }) {
   const s = profile.season;
   return (
@@ -223,7 +281,7 @@ function PlayerCard({ player, profile, tone }: { player: Player; profile: Player
       }
     >
       <dl className="grid grid-cols-3 gap-3">
-        <Metric label="Ranking">#{player.rank}</Metric>
+        <Metric label="Ranking">{rankLabel(player.rank)}</Metric>
         <Metric label="Points">{profile.points.toLocaleString()}</Metric>
         <Metric label="Age">{profile.age}</Metric>
         <Metric label="Plays">{profile.hand === "L" ? "Left-handed" : "Right-handed"}</Metric>

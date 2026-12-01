@@ -14,7 +14,8 @@
     "simulator": "tsx services/simulator/src/main.ts",
     "seed": "tsx services/shared/seed.ts",
     "engine:verify-replay": "tsx services/engine/src/verify-replay.ts",
-    "test:db": "vitest run services"
+    "test:db": "vitest run services",
+    "feed": "tsx services/livefeed/src/main.ts"
   },
   "dependencies": {
     "@fontsource-variable/archivo": "^5.3.0",

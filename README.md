@@ -7,7 +7,7 @@ A peer-to-peer exchange for binary contracts on tennis match winners, built as a
 ```bash
 npm install
 npm run dev            # http://localhost:3000 (in-browser demo until Supabase env vars are set)
-npm test               # 48 tests: matching engine, accounting, concurrency, tennis model, simulation, TLS, mirror
+npm test               # 56 tests: matching engine, accounting, concurrency, tennis model, simulation, TLS, mirror, ITF mapping
 npm run build          # production build (Next.js 16)
 npm run build:demo     # also writes dist-demo/index.html, a single-file demo
 STATIC_EXPORT=1 npm run build   # fully static site in ./out (the host must serve 404.html for unknown paths)
@@ -95,6 +95,7 @@ cp .env.example .env    # fill DATABASE_URL and DATABASE_SSL_CA_FILE (or DATABAS
 npm run engine          # or: docker build -f services/Dockerfile -t courtside-engine . && docker run -e DATABASE_URL=… -e DATABASE_SSL_CA="$(cat prod-ca-2021.crt)" courtside-engine
 npm run seed -- --admin you@example.com   # queue bots + markets; after you've signed up, grants you admin
 npm run simulator       # optional: bots + live tennis feed (separate process)
+npm run feed            # optional: real ITF M25 matches from the tennis API (needs RAPIDAPI_KEY)
 ```
 Run the engine on Fly.io, Railway, Render, ECS or a VM, as one instance (extra instances wait as standbys). Its `DATABASE_URL` needs a role that bypasses RLS (the `postgres` user), over a session connection (direct, or Supavisor session mode on port 5432; not the 6543 transaction pooler). SSL options in `DATABASE_URL` are ignored on purpose: TLS is always verified against the CA you provide.
 
@@ -105,6 +106,18 @@ Market pages (`/markets/[id]`, `/intelligence/[id]`) are prerendered for the fix
 
 ### Local development
 `npx supabase start` (Docker) gives a local Supabase with Auth and Realtime. Point `.env.local` at it, apply the migrations, then run `npm run engine`, `npm run simulator` and `npm run dev`.
+
+## ITF M25 live-data feed (`services/livefeed`)
+
+Real men's ITF World Tennis Tour M25 matches, from the RapidAPI "Tennis API – ATP WTA ITF" (`tennis-api-atp-wta-itf.p.rapidapi.com`). Like the simulator, the feed is a separate process with no special access to the exchange: it queues `CREATE_MARKET` and `SETTLE_MARKET` commands for the engine and publishes each match's state to `match_states`.
+
+- **Markets.** Once a day it loads the men's season calendar (M25 events are named "M25 <city>"). Every 12 hours it reads today's and tomorrow's schedule and queues a market for each new M25 singles match (main draw and qualifying). Market ids are `itf-<tournament>-<round>-<player>-<player>`, so they don't depend on player order.
+- **Results and settlement.** Every 4 hours it fetches results for each M25 tournament with matches that have started but have no result, marks them finished, and settles them (`FEED_AUTO_SETTLE=0` leaves settlement to an admin). It also settles simulated matches the simulator has finished. Matches with no result 72 hours after their start are halted.
+- **Quota.** The free Basic plan allows 50 requests a day: about 1 for the calendar, 6–8 for schedules and 1 per active tournament per results check. Every request goes through a budget that reads the plan's remaining quota from the response headers and stops 5 short. On this plan there are no live scores: a match shows "under way" after its start and its final score a few hours after it ends. A paid plan only needs shorter intervals (`FEED_RESULTS_EVERY_MINUTES`, `FEED_FIXTURES_EVERY_HOURS`).
+- **Watching.** Each ITF market links to the official ITF live page (`ITF_WATCH_URL`). Courtside doesn't re-stream video.
+- **Simulator.** Bots provide liquidity on real matches too, starting from 50/50 (no pre-match odds on this plan). The simulator never plays points for a match whose state has `source: "feed"`.
+
+API facts the feed relies on (checked against real responses, December 2026): men's events at every level are under tour type `atp`; schedule rows carry only a tournament id; finished matches leave the schedule and appear in results with different ids; and results always list the **winner first**, with the score from the winner's side (`6-4 7-6(3)`, `3-6 6-1 2-0 ret.`, `w/o`).
 
 ## Exchange engine
 
@@ -148,11 +161,11 @@ Price-time priority holds across both books: the better effective price wins, an
 - each trade has exactly one journal
 - cash plus collateral equals the USDC issued
 
-## Tests (`npm test`: 71 tests, 23 of them need Postgres)
+## Tests (`npm test`: 84 tests, 28 of them need Postgres)
 
 ```bash
-npm test                                                     # engine, tennis, simulation, TLS settings, mirror: no database needed (48)
-TEST_DATABASE_URL=postgres://postgres@localhost:5432/postgres npm test          # + schema/RLS/engine service (15)
+npm test                                                     # engine, tennis, simulation, TLS settings, mirror, ITF mapping: no database needed (56)
+TEST_DATABASE_URL=postgres://postgres@localhost:5432/postgres npm test          # + schema/RLS/engine service, ITF feed (20)
 TEST_DATABASE_URL=… POSTGREST_BIN=/path/to/postgrest npm test                   # + browser data layer over PostgREST (5)
 TEST_TLS_DATABASE_URL=… TEST_TLS_CA_FILE=ca.crt TEST_TLS_WRONG_CA_FILE=other.crt npm test  # + live TLS verification (3)
 ```
@@ -177,6 +190,9 @@ TEST_TLS_DATABASE_URL=… TEST_TLS_CA_FILE=ca.crt TEST_TLS_WRONG_CA_FILE=other.c
   - rollback when a database write fails
   - the simulator trading only through the queue
   - exact command-log replay
+- **ITF M25 feed** (`services/livefeed/itf.test.ts` with recorded API rows; `services/livefeed/feed.test.ts` against real Postgres with a fake API):
+  - M25 detection, order-independent market ids, winner-first scores turned to player A's side, retirements and walkovers
+  - markets created once through the queue; the simulator never plays real matches; results settle markets; audit clean
 - **Browser data layer** (`services/web/frontend-data.test.ts`, PostgREST with JWT-driven RLS):
   - guests can read but not trade
   - a user's order processed by the engine and visible in their mirror

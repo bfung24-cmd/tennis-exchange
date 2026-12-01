@@ -6,7 +6,7 @@ import type { Market } from "@/lib/engine";
 import type { MatchState } from "@/lib/tennis/types";
 import { matchIntel } from "@/lib/tennis/intel";
 import { liveWinProb } from "@/lib/tennis/model";
-import { lastName } from "@/lib/view";
+import { lastName, rankLabel } from "@/lib/view";
 import { MatchStats, STAT_DEFS } from "@/components/tennis/match-stats";
 import { PointLog } from "@/components/tennis/point-log";
 import { Panel, Tabs } from "@/components/ui/primitives";
@@ -18,6 +18,7 @@ const KEY_STATS = STAT_DEFS.filter((d) =>
 
 export function LiveMatchPanel({ market: m, match, className }: { market: Market; match: MatchState; className?: string }) {
   const [tab, setTab] = useState<Tab>(match.status === "SCHEDULED" ? "H2H" : "STATS");
+  const real = match.source === "feed";
   const intel = matchIntel(m);
   const a = lastName(m.playerA.shortName);
   const b = lastName(m.playerB.shortName);
@@ -57,7 +58,11 @@ export function LiveMatchPanel({ market: m, match, className }: { market: Market
       </div>
 
       {tab === "STATS" &&
-        (match.status === "SCHEDULED" ? (
+        (real ? (
+          <p className="text-xs text-ink-2">
+            Real ITF match. Point-by-point stats aren&apos;t available on the current data plan; the result is posted after the match.
+          </p>
+        ) : match.status === "SCHEDULED" ? (
           <p className="text-xs text-ink-2">Live stats begin with the first point.</p>
         ) : (
           <>
@@ -69,7 +74,10 @@ export function LiveMatchPanel({ market: m, match, className }: { market: Market
           </>
         ))}
       {tab === "POINTS" && <PointLog market={m} match={match} limit={8} />}
-      {tab === "H2H" && (
+      {tab === "H2H" && !intel && (
+        <p className="text-xs text-ink-2">Head-to-head records and player profiles aren&apos;t available for ITF matches on the current data plan.</p>
+      )}
+      {tab === "H2H" && intel && (
         <div className="space-y-2 text-xs">
           <div className="flex items-baseline justify-between">
             <span className="font-display text-2xl font-medium">{intel.h2h.aWins}</span>
@@ -77,7 +85,7 @@ export function LiveMatchPanel({ market: m, match, className }: { market: Market
             <span className="font-display text-2xl font-medium">{intel.h2h.bWins}</span>
           </div>
           {[
-            ["Ranking", `#${m.playerA.rank}`, `#${m.playerB.rank}`],
+            ["Ranking", rankLabel(m.playerA.rank), rankLabel(m.playerB.rank)],
             ["Ranking points", intel.a.points.toLocaleString(), intel.b.points.toLocaleString()],
             ["Season W-L", `${intel.a.season.won}-${intel.a.season.lost}`, `${intel.b.season.won}-${intel.b.season.lost}`],
             ["Hard court W-L", `${intel.a.season.hardWon}-${intel.a.season.hardLost}`, `${intel.b.season.hardWon}-${intel.b.season.hardLost}`],
