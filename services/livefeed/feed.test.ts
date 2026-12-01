@@ -72,7 +72,17 @@ describe.skipIf(!ADMIN_URL)("ITF M25 feed", () => {
     const admin = new pg.Client({ connectionString: ADMIN_URL });
     await admin.connect();
     await admin.query(`drop database if exists ${DBNAME} with (force)`);
-    await admin.query(`create database ${DBNAME}`);
+    // Other test files create their databases at the same time; Postgres refuses a
+    // concurrent CREATE DATABASE from the same template, so retry briefly.
+    for (let i = 0; ; i++) {
+      try {
+        await admin.query(`create database ${DBNAME}`);
+        break;
+      } catch (e) {
+        if (i >= 20 || !/being accessed by other users/.test(String(e))) throw e;
+        await new Promise((r) => setTimeout(r, 250));
+      }
+    }
     await admin.end();
     const u = new URL(ADMIN_URL!);
     u.pathname = `/${DBNAME}`;

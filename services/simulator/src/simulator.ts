@@ -32,7 +32,11 @@ export interface SimulatorOptions {
   /** Bot actions per tick. */
   speed?: number;
   tickMs?: number;
-  /** Skip a tick when this many commands are already waiting for the engine. */
+  /**
+   * Skip a tick when this many commands are already waiting for the engine.
+   * Keep it small: people's orders queue behind the bots' (at a few commands a
+   * second, 25 is a few seconds' wait; 200 would be close to a minute).
+   */
   maxBacklog?: number;
   rng?: Rng;
   log?: (msg: string, extra?: Record<string, unknown>) => void;
@@ -54,7 +58,7 @@ export class MarketSimulator {
     this.o = {
       speed: opts.speed ?? 3,
       tickMs: opts.tickMs ?? 1000,
-      maxBacklog: opts.maxBacklog ?? 200,
+      maxBacklog: opts.maxBacklog ?? 25,
       log: opts.log ?? ((msg, extra) => console.log(JSON.stringify({ t: new Date().toISOString(), msg, ...extra }))),
     };
   }

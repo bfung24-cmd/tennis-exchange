@@ -1,9 +1,12 @@
-/** Entry point: DATABASE_URL=… SIM_SPEED=3 npm run simulator */
+/** Entry point: DATABASE_URL=… SIM_SPEED=3 [SIM_MAX_BACKLOG=25] npm run simulator */
 import { createPool } from "../../shared/db";
 import { MarketSimulator } from "./simulator";
 
 const db = createPool();
-const sim = new MarketSimulator(db, { speed: Number(process.env.SIM_SPEED ?? 3) });
+const sim = new MarketSimulator(db, {
+  speed: Number(process.env.SIM_SPEED ?? 3),
+  maxBacklog: Number(process.env.SIM_MAX_BACKLOG ?? 25),
+});
 const shutdown = async () => {
   sim.stop();
   await db.end();
