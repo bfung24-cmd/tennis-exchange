@@ -7,6 +7,7 @@ import type { MarketRow } from "@/lib/view";
 import { clockTime, cn, relativeTime, usd } from "@/lib/format";
 import { useNow } from "@/lib/hooks/use-now";
 import { Change, PlayerMedallion, ServeDot, Sparkline, StatusChip, SurfaceChip, TickValue } from "@/components/ui/primitives";
+import { WatchLiveLink } from "@/components/tennis/watch-live";
 
 export function phaseStatus(r: MarketRow) {
   if (r.phase === "LIVE") return "LIVE" as const;
@@ -75,6 +76,11 @@ export function MatchCard({ r, href = `/markets/${r.market.id}` }: { r: MarketRo
         <PriceButton href={href} tone="yes" label={`${m.playerA.shortName.split(" ").pop()} YES`} price={r.price} closed={closed} />
         <PriceButton href={href} tone="no" label={`${m.playerB.shortName.split(" ").pop()} NO`} price={100 - r.price} closed={closed} />
       </div>
+      {m.match.watchUrl && !closed && (
+        <div className="mt-2.5 px-4">
+          <WatchLiveLink market={m} className="text-xs" />
+        </div>
+      )}
 
       <div className="mt-4 flex items-center justify-between gap-3 border-t border-line px-4 py-2.5 text-[11px] text-ink-3">
         {closed ? (

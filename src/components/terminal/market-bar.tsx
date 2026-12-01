@@ -33,7 +33,10 @@ export function MarketBar({ ex, tennis, market: m, match }: { ex: ExchangeState;
             </span>
             <span className="text-on-brand/70">{m.match.court}</span>
           </div>
-          <BandStatus market={m} match={match} />
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <BandStatus market={m} match={match} />
+            {m.status !== "SETTLED" && match.status !== "FINISHED" && <WatchLiveLink market={m} variant="button" />}
+          </div>
         </div>
 
         <div className="grid gap-5 px-5 py-5 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center">
@@ -64,7 +67,6 @@ export function MarketBar({ ex, tennis, market: m, match }: { ex: ExchangeState;
           </span>
         </Metric>
         <div className="col-span-2 flex flex-wrap items-end gap-x-5 gap-y-2 sm:col-span-3 lg:col-span-1 lg:justify-end">
-          <WatchLiveLink market={m} className="text-[13px] text-plum" />
           <Link href={`/intelligence/${m.id}`} className="text-[13px] font-semibold text-brand underline-offset-4 hover:underline">
             Match intelligence
           </Link>

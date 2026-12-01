@@ -8,6 +8,7 @@ import { marketRow, type MarketRow, type Phase } from "@/lib/view";
 import { clockTime, cn, relativeTime, usd } from "@/lib/format";
 import { Change, Flag, LiveBadge, PageHeader, Segmented, ServeDot, Sparkline, SurfaceChip, TennisBall, TickValue } from "@/components/ui/primitives";
 import { MatchCard } from "./match-card";
+import { WatchLiveLink } from "@/components/tennis/watch-live";
 import { pointLabel } from "@/lib/tennis/match";
 import { useNow } from "@/lib/hooks/use-now";
 
@@ -301,6 +302,7 @@ function MarketTableRow({ r }: { r: MarketRow }) {
           </span>
           <SurfaceChip surface={m.match.surface} />
         </div>
+        {!closed && <WatchLiveLink market={m} className="mt-1 text-[11px]" />}
       </td>
       <td className="py-3 pr-4 text-right">
         <div className="ml-auto inline-flex flex-col gap-1">
