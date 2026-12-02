@@ -35,4 +35,26 @@ describe("anonymous trade tape in the mirror", () => {
     expect(exchange.trades[0]).toMatchObject({ takerUserId: ME, takerOrderId: "ord_9", makerUserId: BOOK_OWNER });
     expect(Object.keys(exchange.users).sort()).toEqual([BOOK_OWNER, ME].sort());
   });
+
+  it("leaves out settled demo markets, but keeps real ITF ones and any the viewer traded", () => {
+    const market = (id: string, status: string, source?: string) => ({
+      id, status, player_a: { id: "a", name: "A", shortName: "A. A", country: "", rank: 1, tour: "ATP" }, player_b: { id: "b", name: "B", shortName: "B. B", country: "", rank: 1, tour: "ATP" },
+      match: { tour: "ATP", tournament: "T", round: "R", surface: "Hard", bestOf: 3, court: "", startsAt: 0, ...(source ? { source } : {}) },
+      collateral: 0, pairs: 0, last_price: null, volume: 0, notional: 0, history: [], resolution: null,
+    });
+    const base = {
+      markets: [market("ao-ms-sinner-shelton", "SETTLED"), market("ao-ws-gauff-paolini", "SETTLED"), market("itf-1-4-2-3", "SETTLED", "itf"), market("itf-1-4-5-6", "OPEN", "itf")],
+      levels: [], traders: [],
+      trades: [trade({ id: "t1", market_id: "ao-ms-sinner-shelton" }), trade({ id: "t2", market_id: "itf-1-4-5-6" })],
+      settlements: [{ market_id: "ao-ms-sinner-shelton", winner: "YES", score: "6-1 6-1", settled_at: "2026-12-01T00:00:00Z", cancelled_orders: 0, total_payout: 0 }],
+      payouts: [], matchStates: [],
+    };
+    const guest = buildMirror(base, null).exchange;
+    expect(guest.marketOrder.sort()).toEqual(["itf-1-4-2-3", "itf-1-4-5-6"]);
+    expect(guest.trades.map((t) => t.id)).toEqual(["t2"]);
+    expect(guest.settlements).toEqual({});
+
+    const trader = buildMirror({ ...base, positions: [{ market_id: "ao-ws-gauff-paolini", outcome: "YES", shares: 5, reserved: 0, cost: 250, realized: 0 }] }, ME).exchange;
+    expect(trader.marketOrder.sort()).toEqual(["ao-ws-gauff-paolini", "itf-1-4-2-3", "itf-1-4-5-6"]);
+  });
 });

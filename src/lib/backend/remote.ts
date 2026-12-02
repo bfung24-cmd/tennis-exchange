@@ -37,8 +37,29 @@ export interface MirrorRows {
   ledger?: Row[]; // ledger_lines with embedded ledger_journals
 }
 
+/**
+ * Settled simulated markets (the original demo fixtures, e.g. the Australian
+ * Open) are history nobody needs to see once real ITF matches are listed, so
+ * the site leaves them out. Their rows stay in the database: the ledger is
+ * append-only and its audit covers them.
+ */
+export const isRetiredDemoMarket = (r: Row) => r.status === "SETTLED" && (r.match as { source?: string } | null)?.source !== "itf";
+
 /** Pure: assemble an ExchangeState mirror (and the tennis feed) from rows. */
 export function buildMirror(rows: MirrorRows, userId: string | null): { exchange: ExchangeState; tennis: TennisState } {
+  // Keep any retired market the viewer traded in, so their portfolio history stays whole.
+  const traded = new Set([...(rows.positions ?? []), ...(rows.orders ?? [])].map((r) => r.market_id as string));
+  const retired = new Set(rows.markets.filter((r) => isRetiredDemoMarket(r) && !traded.has(r.id as string)).map((r) => r.id as string));
+  if (retired.size) {
+    const keep = (r: Row) => !retired.has(r.market_id as string);
+    rows = {
+      ...rows,
+      markets: rows.markets.filter((r) => !retired.has(r.id as string)),
+      trades: rows.trades.filter(keep),
+      settlements: rows.settlements.filter(keep),
+      matchStates: rows.matchStates.filter(keep),
+    };
+  }
   const s = createExchangeState();
   s.users[BOOK_OWNER] = { id: BOOK_OWNER, name: "Other traders", kind: "bot" };
   for (const t of rows.traders) s.users[t.id as string] = { id: t.id as string, name: t.display_name as string, kind: t.kind as "human" | "bot" };
