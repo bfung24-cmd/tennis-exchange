@@ -35,7 +35,7 @@ export function MarketBar({ ex, tennis, market: m, match }: { ex: ExchangeState;
           </div>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
             <BandStatus market={m} match={match} />
-            {m.status !== "SETTLED" && match.status !== "FINISHED" && <WatchLiveLink market={m} variant="button" />}
+            {m.status !== "SETTLED" && match.status !== "FINISHED" && <WatchLiveLink market={m} variant="hero" />}
           </div>
         </div>
 

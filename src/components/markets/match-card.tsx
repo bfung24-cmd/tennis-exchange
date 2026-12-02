@@ -77,8 +77,8 @@ export function MatchCard({ r, href = `/markets/${r.market.id}` }: { r: MarketRo
         <PriceButton href={href} tone="no" label={`${m.playerB.shortName.split(" ").pop()} NO`} price={100 - r.price} closed={closed} />
       </div>
       {m.match.watchUrl && !closed && (
-        <div className="mt-2.5 px-4">
-          <WatchLiveLink market={m} className="text-xs" />
+        <div className="mt-2 px-4">
+          <WatchLiveLink market={m} variant="block" />
         </div>
       )}
 

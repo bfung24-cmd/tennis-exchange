@@ -302,7 +302,7 @@ function MarketTableRow({ r }: { r: MarketRow }) {
           </span>
           <SurfaceChip surface={m.match.surface} />
         </div>
-        {!closed && <WatchLiveLink market={m} className="mt-1 text-[11px]" />}
+        {!closed && <WatchLiveLink market={m} variant="pill" className="mt-2" />}
       </td>
       <td className="py-3 pr-4 text-right">
         <div className="ml-auto inline-flex flex-col gap-1">

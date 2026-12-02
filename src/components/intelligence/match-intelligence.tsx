@@ -80,7 +80,7 @@ function Detail({ market: m, match, price }: { market: Market; match: MatchState
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-4">
-          <WatchLiveLink market={m} className="text-sm text-plum" />
+          <WatchLiveLink market={m} variant="large" />
           <Link href={`/markets/${m.id}`} className={buttonClass("primary", "md")}>
             Trade this match
           </Link>
