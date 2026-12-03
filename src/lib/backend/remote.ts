@@ -242,27 +242,41 @@ export function buildMirror(rows: MirrorRows, userId: string | null): { exchange
   return { exchange: s, tennis };
 }
 
+/** Settled markets stay listed (under "Finished") for this long after settling. */
+export const RECENT_SETTLED_MS = 24 * 3600_000;
+
 /** Fetch everything the mirror needs (public data + the signed-in user's rows). */
 export async function fetchMirror(db: SupabaseClient, userId: string | null) {
   const must = <T,>(r: { data: T | null; error: { message: string } | null }) => {
     if (r.error) throw new Error(r.error.message);
     return r.data as T;
   };
-  const [markets, levels, traders, trades, settlements, matchStates] = await Promise.all([
-    db.from("markets").select("*"),
+  // Egress matters (Supabase's free plan includes 5 GB a month), so fetch only what the site
+  // shows: markets that are open or halted, plus those settled in the last day. Older settled
+  // markets stay in the database; each carries a price history, so they add up quickly.
+  const since = new Date(Date.now() - RECENT_SETTLED_MS).toISOString();
+  const [openMarkets, recentMarkets, levels, traders, trades] = await Promise.all([
+    db.from("markets").select("*").neq("status", "SETTLED"),
+    db.from("markets").select("*").eq("status", "SETTLED").gt("updated_at", since),
     db.rpc("get_order_books"),
     // Only your own trader profile is readable (guests: none).
     userId ? db.from("traders").select("id, display_name, kind") : Promise.resolve({ data: [], error: null }),
     // Anonymised tape: trader and order ids are filled in only on your own side of a trade.
-    db.rpc("get_recent_trades", { p_limit: 600 }),
-    db.from("settlements").select("*"),
-    db.from("match_states").select("market_id, state, fair_value"),
+    db.rpc("get_recent_trades", { p_limit: 300 }),
   ]);
+  const markets = [...must<Row[]>(openMarkets), ...must<Row[]>(recentMarkets)];
+  const ids = markets.map((m) => m.id as string);
+  const [settlements, matchStates] = ids.length
+    ? await Promise.all([
+        db.from("settlements").select("*").in("market_id", ids),
+        db.from("match_states").select("market_id, state, fair_value").in("market_id", ids),
+      ])
+    : [{ data: [], error: null }, { data: [], error: null }];
   const rows: MirrorRows = {
-    markets: must(markets),
+    markets,
     levels: must(levels),
     traders: must(traders),
-    trades: must(trades),
+    trades: must<Row[]>(trades).filter((t) => ids.includes(t.market_id as string)),
     settlements: must(settlements),
     payouts: [],
     matchStates: must(matchStates),
@@ -310,11 +324,11 @@ export async function submitAndWait(db: SupabaseClient, fn: string, args: Record
 }
 
 /** Subscribe to every table the mirror depends on; RLS filters private rows per user. */
-export function subscribeToChanges(db: SupabaseClient, onChange: (table: string) => void): () => void {
+export function subscribeToChanges(db: SupabaseClient, onChange: (table: string) => void, onStatus?: (connected: boolean) => void): () => void {
   // `trades` isn't readable by clients; every trade also updates its `markets` row.
   const tables = ["markets", "match_states", "settlements", "orders", "accounts", "positions", "activity", "commands"];
   const channel = db.channel("exchange-changes");
   for (const table of tables) channel.on("postgres_changes", { event: "*", schema: "public", table }, () => onChange(table));
-  channel.subscribe();
+  channel.subscribe((status) => onStatus?.(status === "SUBSCRIBED"));
   return () => void db.removeChannel(channel);
 }

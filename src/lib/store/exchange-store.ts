@@ -172,8 +172,19 @@ async function remoteCommand(fn: string, args: Record<string, unknown>, onDone: 
 let refreshTimer: ReturnType<typeof setTimeout> | null = null;
 let refreshing: Promise<void> | null = null;
 let remoteStarted = false;
+let realtimeConnected = false;
+let staleWhileHidden = false;
 
-function scheduleRefresh(delay = 250) {
+/**
+ * Refresh the mirror after a change, at most once every few seconds. Each refresh
+ * downloads the listed markets, so this (and skipping hidden tabs) is what keeps the
+ * site inside Supabase's egress quota while trading is busy.
+ */
+function scheduleRefresh(delay = 3000) {
+  if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+    staleWhileHidden = true; // catch up when the tab is shown again
+    return;
+  }
   if (refreshTimer) return;
   refreshTimer = setTimeout(() => {
     refreshTimer = null;
@@ -237,8 +248,21 @@ export const useExchange = create<Store>()(
             void applySession(session).then(() => get().refresh());
           });
           await get().refresh();
-          subscribeToChanges(db, () => scheduleRefresh());
-          setInterval(() => void get().refresh(), 8000); // safety net if Realtime is unavailable
+          subscribeToChanges(
+            db,
+            () => scheduleRefresh(),
+            (connected) => (realtimeConnected = connected),
+          );
+          // Safety net only while Realtime is down: poll once a minute, and never in a hidden tab.
+          setInterval(() => {
+            if (!realtimeConnected && document.visibilityState === "visible") void get().refresh();
+          }, 60_000);
+          document.addEventListener("visibilitychange", () => {
+            if (document.visibilityState === "visible" && staleWhileHidden) {
+              staleWhileHidden = false;
+              void get().refresh();
+            }
+          });
           set((s) => {
             s.hydrated = true;
           });

@@ -107,6 +107,11 @@ Market pages (`/markets/[id]`, `/intelligence/[id]`) are prerendered for the fix
 ### Local development
 `npx supabase start` (Docker) gives a local Supabase with Auth and Realtime. Point `.env.local` at it, apply the migrations, then run `npm run engine`, `npm run simulator` and `npm run dev`.
 
+## Database egress (Supabase free plan: 5 GB a month)
+
+- **The simulator is expensive.** Every tick it rebuilds a full mirror of the exchange from Postgres (the last 2,000 trades, every position and open order, every market with its price history). At one tick a second that is roughly 1–2 MB/s, or 50+ GB a day, far beyond the free plan. Run it only for short demos, on a paid plan, or after reworking it to read less; on the production deployment it is switched off (start command `sleep infinity`).
+- **The website** refreshes its mirror when Realtime reports a change, at most once every 3 seconds, never in a hidden tab, and polls once a minute only while Realtime is disconnected. It downloads only open markets and those settled in the last 24 hours, with their match states and settlements, plus the latest 300 trades.
+
 ## ITF M25 live-data feed (`services/livefeed`)
 
 Real men's ITF World Tennis Tour M25 matches, from the RapidAPI "Tennis API – ATP WTA ITF" (`tennis-api-atp-wta-itf.p.rapidapi.com`). Like the simulator, the feed is a separate process with no special access to the exchange: it queues `CREATE_MARKET` and `SETTLE_MARKET` commands for the engine and publishes each match's state to `match_states`.
